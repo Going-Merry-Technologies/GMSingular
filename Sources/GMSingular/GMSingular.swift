@@ -1,0 +1,421 @@
+import Foundation
+import SimpleKeychain
+import Singular
+
+#if canImport(Singular)
+import Singular
+#else
+// Stub to allow building where the Singular binary SDK is unavailable (e.g., macOS SwiftPM).
+enum Singular {
+    static func singularID() -> String? { nil }
+    static func setCustomUserId(_ id: String) {}
+}
+#endif
+
+public struct CreateAppUserRequest: Codable, Equatable {
+    public let applicationId: String
+    public let customUserId: String?
+    public let adaptyId: String?
+    public let deviceId: String
+    public let singularDeviceId: String
+    public let appStoreCountry: String?
+    public let appVersion: String?
+    public let iosVersion: String?
+
+    public init(
+        applicationId: String,
+        customUserId: String? = nil,
+        adaptyId: String? = nil,
+        deviceId: String,
+        singularDeviceId: String,
+        appStoreCountry: String? = nil,
+        appVersion: String? = nil,
+        iosVersion: String? = nil
+    ) {
+        self.applicationId = applicationId
+        self.customUserId = customUserId
+        self.adaptyId = adaptyId
+        self.deviceId = deviceId
+        self.singularDeviceId = singularDeviceId
+        self.appStoreCountry = appStoreCountry
+        self.appVersion = appVersion
+        self.iosVersion = iosVersion
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case applicationId = "application_id"
+        case customUserId = "custom_user_id"
+        case adaptyId = "adapty_id"
+        case deviceId = "device_id"
+        case singularDeviceId = "singular_device_id"
+        case appStoreCountry = "app_store_country"
+        case appVersion = "app_version"
+        case iosVersion = "iOS_version"
+    }
+}
+
+public struct AppUserResponse: Codable, Equatable {
+    public let applicationId: String
+    public let customUserId: String
+    public let adaptyId: String?
+    public let deviceId: String
+    public let singularDeviceId: String
+    public let appStoreCountry: String?
+    public let appVersion: String?
+    public let iosVersion: String?
+
+    public init(
+        applicationId: String,
+        customUserId: String,
+        adaptyId: String? = nil,
+        deviceId: String,
+        singularDeviceId: String,
+        appStoreCountry: String? = nil,
+        appVersion: String? = nil,
+        iosVersion: String? = nil
+    ) {
+        self.applicationId = applicationId
+        self.customUserId = customUserId
+        self.adaptyId = adaptyId
+        self.deviceId = deviceId
+        self.singularDeviceId = singularDeviceId
+        self.appStoreCountry = appStoreCountry
+        self.appVersion = appVersion
+        self.iosVersion = iosVersion
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case applicationId = "application_id"
+        case customUserId = "custom_user_id"
+        case adaptyId = "adapty_id"
+        case deviceId = "device_id"
+        case singularDeviceId = "singular_device_id"
+        case appStoreCountry = "app_store_country"
+        case appVersion = "app_version"
+        case iosVersion = "iOS_version"
+    }
+}
+
+public enum GMSingularError: LocalizedError {
+    case missingRequestData
+    case missingSingularDeviceId
+    case invalidStatusCode(Int)
+    case encodingFailed
+    case decodingFailed
+    case keychain(Error)
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingRequestData:
+            "Missing app user request payload."
+        case .missingSingularDeviceId:
+            "A singular_device_id is required but was not provided or discoverable."
+        case .invalidStatusCode(let statusCode):
+            "Unexpected status code: \(statusCode)"
+        case .encodingFailed:
+            "Could not encode the app user payload for the request."
+        case .decodingFailed:
+            "Could not decode the server response."
+        case .keychain(let error):
+            "Keychain failure: \(error.localizedDescription)"
+        }
+    }
+}
+
+public protocol NetworkClient {
+    func data(for request: URLRequest) async throws -> (Data, URLResponse)
+}
+
+extension URLSession: NetworkClient {}
+
+public protocol KeychainStoring {
+    func string(forKey key: String) throws -> String?
+    func set(_ string: String, forKey key: String) throws
+    func deleteItem(forKey key: String) throws
+}
+
+struct SimpleKeychainStore: KeychainStoring {
+    private let keychain: SimpleKeychain
+
+    init(service: String) {
+        self.keychain = SimpleKeychain(service: service)
+    }
+
+    func string(forKey key: String) throws -> String? {
+        do {
+            return try keychain.string(forKey: key)
+        } catch SimpleKeychainError.itemNotFound {
+            return nil
+        } catch {
+            throw error
+        }
+    }
+
+    func set(_ string: String, forKey key: String) throws {
+        try keychain.set(string, forKey: key)
+    }
+
+    func deleteItem(forKey key: String) throws {
+        try keychain.deleteItem(forKey: key)
+    }
+}
+
+public protocol SingularUserSetting {
+    func setCustomUserId(_ id: String)
+}
+
+public struct LiveSingularUserSetter: SingularUserSetting {
+    public init() {}
+
+    public func setCustomUserId(_ id: String) {
+        Singular.setCustomUserId(id)
+    }
+}
+
+public actor GMSingularClient {
+    public static let shared = GMSingularClient()
+
+    private let baseURL: URL
+    private let requestPath: String
+    private let keychainKey = "gm.singular.app_user"
+    private let store: KeychainStoring
+    private let network: NetworkClient
+    private let singularUserSetter: SingularUserSetting
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
+    private var cachedAppUser: AppUserResponse?
+
+    public init(
+        baseURL: URL = URL(string: "https://events.goingmerry.xyz")!,
+        requestPath: String = "v1/app-users",
+        keychainService: String = "com.goingmerry.gmsingular",
+        network: NetworkClient = URLSession.shared,
+        singularUserSetter: SingularUserSetting = LiveSingularUserSetter(),
+        keychainStore: KeychainStoring? = nil
+    ) {
+        self.baseURL = baseURL
+        self.requestPath = requestPath
+        self.store = keychainStore ?? SimpleKeychainStore(service: keychainService)
+        self.network = network
+        self.singularUserSetter = singularUserSetter
+        self.encoder = JSONEncoder()
+        self.decoder = JSONDecoder()
+    }
+
+    @discardableResult
+    public func initialize(
+        applicationId: String,
+        customUserId: String? = nil,
+        adaptyId: String? = nil,
+        deviceId: String,
+        singularDeviceId: String? = nil,
+        appStoreCountry: String? = nil,
+        appVersion: String? = nil,
+        iosVersion: String? = nil,
+        forceRefresh: Bool = false
+    ) async throws -> AppUserResponse {
+        if !forceRefresh, let stored = try await loadStoredAppUser() {
+            applySingularCustomUserId(stored.customUserId)
+            return stored
+        }
+
+        let resolvedSingularDeviceId = try resolveSingularDeviceId(
+            singularDeviceId,
+            cachedValue: cachedAppUser?.singularDeviceId
+        )
+
+        let request = CreateAppUserRequest(
+            applicationId: applicationId,
+            customUserId: customUserId,
+            adaptyId: adaptyId,
+            deviceId: deviceId,
+            singularDeviceId: resolvedSingularDeviceId,
+            appStoreCountry: appStoreCountry,
+            appVersion: appVersion,
+            iosVersion: iosVersion ?? Self.currentOSVersion()
+        )
+
+        let appUser = try await createAppUser(request: request)
+        try persist(appUser: appUser)
+        cachedAppUser = appUser
+        applySingularCustomUserId(appUser.customUserId)
+        return appUser
+    }
+
+    public func currentAppUser() async throws -> AppUserResponse? {
+        if let cachedAppUser {
+            return cachedAppUser
+        }
+
+        let stored = try await loadStoredAppUser()
+        return stored
+    }
+
+    public func clearStoredAppUser() async throws {
+        cachedAppUser = nil
+        do {
+            try store.deleteItem(forKey: keychainKey)
+        } catch {
+            throw GMSingularError.keychain(error)
+        }
+    }
+
+    public func savedCustomUserId() async throws -> String? {
+        try await currentAppUser()?.customUserId
+    }
+
+    public func savedSingularDeviceId() async throws -> String? {
+        try await currentAppUser()?.singularDeviceId
+    }
+
+    public func savedAdaptyId() async throws -> String? {
+        try await currentAppUser()?.adaptyId
+    }
+
+    @discardableResult
+    public func startSingularSession(
+        singularApiKey: String,
+        singularSecret: String,
+        userActivity: NSUserActivity?,
+        customerUserId: String?
+    ) -> Bool {
+        guard let config = makeSingularConfig(
+            singularApiKey: singularApiKey,
+            singularSecret: singularSecret,
+            userActivity: userActivity,
+            customerUserId: customerUserId
+        ) else {
+            return false
+        }
+
+        Singular.start(config)
+        Singular.event("app_open")
+        return true
+    }
+
+    public func makeSingularConfig(
+        singularApiKey: String,
+        singularSecret: String,
+        userActivity: NSUserActivity?,
+        customerUserId: String?
+    ) -> SingularConfig? {
+        let trimmedKey = singularApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSecret = singularSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmedKey.isEmpty,
+              !trimmedSecret.isEmpty,
+              let config = SingularConfig(apiKey: trimmedKey, andSecret: trimmedSecret) else {
+            return nil
+        }
+
+        config.userActivity = userActivity
+        config.waitForTrackingAuthorizationWithTimeoutInterval = 300
+        config.skAdNetworkEnabled = true
+        config.conversionValuesUpdatedCallback = { conversionValue, coarse, locked in
+            #if DEBUG
+            print("[Singular] Conversion value updated:", conversionValue, coarse ?? "nil", locked)
+            #endif
+        }
+
+        if let id = customerUserId ?? cachedAppUser?.customUserId {
+            applySingularCustomUserId(id)
+        }
+
+        return config
+    }
+
+    private func createAppUser(request: CreateAppUserRequest) async throws -> AppUserResponse {
+        let url = baseURL.appendingPathComponent(requestPath)
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        do {
+            urlRequest.httpBody = try encoder.encode(request)
+        } catch {
+            throw GMSingularError.encodingFailed
+        }
+
+        let (data, response) = try await network.data(for: urlRequest)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+
+        print("[createAppUser] Data: ", String(data: data, encoding: .utf8))
+
+        guard (200..<300).contains(statusCode) else {
+            throw GMSingularError.invalidStatusCode(statusCode)
+        }
+
+        do {
+            return try decoder.decode(AppUserResponse.self, from: data)
+        } catch {
+            throw GMSingularError.decodingFailed
+        }
+    }
+
+    private func persist(appUser: AppUserResponse) throws {
+        guard let encoded = try? encoder.encode(appUser),
+              let jsonString = String(data: encoded, encoding: .utf8) else {
+            throw GMSingularError.encodingFailed
+        }
+
+        do {
+            try store.set(jsonString, forKey: keychainKey)
+        } catch {
+            throw GMSingularError.keychain(error)
+        }
+    }
+
+    private func loadStoredAppUser() async throws -> AppUserResponse? {
+        if let cachedAppUser {
+            return cachedAppUser
+        }
+
+        let storedString: String
+        do {
+            guard let value = try store.string(forKey: keychainKey) else { return nil }
+            storedString = value
+        } catch {
+            throw GMSingularError.keychain(error)
+        }
+
+        guard let data = storedString.data(using: .utf8) else {
+            throw GMSingularError.decodingFailed
+        }
+
+        do {
+            let decoded = try decoder.decode(AppUserResponse.self, from: data)
+            cachedAppUser = decoded
+            return decoded
+        } catch {
+            throw GMSingularError.decodingFailed
+        }
+    }
+
+    private func resolveSingularDeviceId(_ provided: String?, cachedValue: String?) throws -> String {
+        if let resolved = provided?.trimmingCharacters(in: .whitespacesAndNewlines), !resolved.isEmpty {
+            return resolved
+        }
+
+        if let cached = cachedValue?.trimmingCharacters(in: .whitespacesAndNewlines), !cached.isEmpty {
+            return cached
+        }
+
+        if let sdkValue = Singular.singularID(), !sdkValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return sdkValue
+        }
+
+        throw GMSingularError.missingSingularDeviceId
+    }
+
+    private func applySingularCustomUserId(_ customUserId: String) {
+        let trimmed = customUserId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        singularUserSetter.setCustomUserId(trimmed)
+    }
+
+    private static func currentOSVersion() -> String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+    }
+}

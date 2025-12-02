@@ -1,0 +1,24 @@
+{
+  "originHash" : "e9d0067a88669dd12a7fdf52ce4af77b315b84964b849657a9e236acfd52acdc",
+  "pins" : [
+    {
+      "identity" : "simplekeychain",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/auth0/SimpleKeychain",
+      "state" : {
+        "revision" : "776c4a6db74d5c6c143974be91c383680d468630",
+        "version" : "1.3.0"
+      }
+    },
+    {
+      "identity" : "singular-ios-sdk",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/singular-labs/Singular-iOS-SDK",
+      "state" : {
+        "revision" : "b8d01747f4436e44b74debbe55b3a311b9ded8cc",
+        "version" : "12.9.0"
+      }
+    }
+  ],
+  "version" : 3
+}
