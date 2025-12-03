@@ -13,7 +13,6 @@ enum Singular {
 #endif
 
 public struct CreateAppUserRequest: Codable, Equatable {
-    public let applicationId: String
     public let customUserId: String?
     public let adaptyId: String?
     public let deviceId: String
@@ -23,7 +22,6 @@ public struct CreateAppUserRequest: Codable, Equatable {
     public let iosVersion: String?
 
     public init(
-        applicationId: String,
         customUserId: String? = nil,
         adaptyId: String? = nil,
         deviceId: String,
@@ -32,7 +30,6 @@ public struct CreateAppUserRequest: Codable, Equatable {
         appVersion: String? = nil,
         iosVersion: String? = nil
     ) {
-        self.applicationId = applicationId
         self.customUserId = customUserId
         self.adaptyId = adaptyId
         self.deviceId = deviceId
@@ -43,7 +40,6 @@ public struct CreateAppUserRequest: Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case applicationId = "application_id"
         case customUserId = "custom_user_id"
         case adaptyId = "adapty_id"
         case deviceId = "device_id"
@@ -225,7 +221,6 @@ public actor GMSingularClient {
         )
 
         let request = CreateAppUserRequest(
-            applicationId: applicationId,
             customUserId: customUserId,
             adaptyId: adaptyId,
             deviceId: deviceId,
@@ -235,7 +230,7 @@ public actor GMSingularClient {
             iosVersion: iosVersion ?? Self.currentOSVersion()
         )
 
-        let appUser = try await createAppUser(request: request)
+        let appUser = try await createAppUser(applicationId: applicationId, request: request)
         try persist(appUser: appUser)
         cachedAppUser = appUser
         applySingularCustomUserId(appUser.customUserId)
@@ -324,11 +319,14 @@ public actor GMSingularClient {
         return config
     }
 
-    private func createAppUser(request: CreateAppUserRequest) async throws -> AppUserResponse {
+    private func createAppUser(applicationId: String, request: CreateAppUserRequest) async throws -> AppUserResponse {
         let url = baseURL.appendingPathComponent(requestPath)
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let trimmedAppId = applicationId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedAppId.isEmpty else { throw GMSingularError.missingRequestData }
+        urlRequest.setValue("Bearer \(trimmedAppId)", forHTTPHeaderField: "Authorization")
 
         do {
             urlRequest.httpBody = try encoder.encode(request)

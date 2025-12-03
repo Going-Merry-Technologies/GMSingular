@@ -48,16 +48,17 @@ Task {
     _ = try? await GMSingularClient.shared.initialize(
         applicationId: "<gm-app-id>",
         customUserId: currentUserId,
-        adaptyId: currentAdaptyId,
-        deviceId: UIDevice.current.identifierForVendor?.uuidString ?? "",
-        singularDeviceId: nil, // let the SDK value resolve
-        appStoreCountry: Locale.current.region?.identifier,
-        appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-        iosVersion: nil,
-        forceRefresh: false
+    adaptyId: currentAdaptyId,
+    deviceId: UIDevice.current.identifierForVendor?.uuidString ?? "",
+    singularDeviceId: nil, // let the SDK value resolve
+    appStoreCountry: Locale.current.region?.identifier,
+    appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+    iosVersion: nil,
+    forceRefresh: false
     )
 }
 ```
+- The `applicationId` you pass is sent as `Authorization: Bearer <id>`; it is no longer included in the JSON body.
 
 ### Start-order guidance
 - Default: **start Singular first**, then call `initialize` so the Singular SDK can provide `singularID()`.
