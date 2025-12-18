@@ -309,14 +309,16 @@ public actor GMSingularClient {
         singularSecret: String,
         userActivity: NSUserActivity?,
         customerUserId: String?,
-        enableLogging: Bool = true
+        enableLogging: Bool = true,
+        clipboardAttribution: Bool = true
     ) -> Bool {
         guard let config = makeSingularConfig(
             singularApiKey: singularApiKey,
             singularSecret: singularSecret,
             userActivity: userActivity,
             customerUserId: customerUserId,
-            enableLogging: enableLogging
+            enableLogging: enableLogging,
+            clipboardAttribution: clipboardAttribution
         ) else {
             pendingSingularConfig = nil
             return false
@@ -331,7 +333,8 @@ public actor GMSingularClient {
         singularSecret: String,
         userActivity: NSUserActivity?,
         customerUserId: String?,
-        enableLogging: Bool = true
+        enableLogging: Bool = true,
+        clipboardAttribution: Bool = true
     ) -> SingularConfig? {
         let trimmedKey = singularApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSecret = singularSecret.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -345,6 +348,11 @@ public actor GMSingularClient {
         config.userActivity = userActivity
         config.waitForTrackingAuthorizationWithTimeoutInterval = 300
         config.skAdNetworkEnabled = true
+
+        // Enable ODM (Organic Data Management) / ICM (Install Claiming Module)
+        // This enables clipboard attribution for Google Ads campaigns
+        config.clipboardAttribution = clipboardAttribution
+
         config.conversionValuesUpdatedCallback = { conversionValue, coarse, locked in
             #if DEBUG
             print("[Singular] Conversion value updated:", conversionValue, coarse ?? "nil", locked)
