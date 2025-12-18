@@ -2,6 +2,10 @@ import Foundation
 import SimpleKeychain
 import Singular
 
+#if canImport(AppTrackingTransparency)
+import AppTrackingTransparency
+#endif
+
 #if canImport(Singular)
 import Singular
 #else
@@ -95,6 +99,7 @@ public struct AppUserResponse: Codable, Equatable {
 public enum GMSingularError: LocalizedError {
     case missingRequestData
     case missingSingularDeviceId
+    case missingSingularConfiguration
     case invalidStatusCode(Int)
     case encodingFailed
     case decodingFailed
@@ -106,6 +111,8 @@ public enum GMSingularError: LocalizedError {
             "Missing app user request payload."
         case .missingSingularDeviceId:
             "A singular_device_id is required but was not provided or discoverable."
+        case .missingSingularConfiguration:
+            "Singular configuration could not be found. Call startSingularSession first."
         case .invalidStatusCode(let statusCode):
             "Unexpected status code: \(statusCode)"
         case .encodingFailed:
@@ -117,6 +124,34 @@ public enum GMSingularError: LocalizedError {
         }
     }
 }
+
+public enum TrackingAuthorizationStatus: Equatable {
+    case notDetermined
+    case restricted
+    case denied
+    case authorized
+    case unavailable
+}
+
+#if canImport(AppTrackingTransparency)
+@available(iOS 14, *)
+extension TrackingAuthorizationStatus {
+    init(from status: ATTrackingManager.AuthorizationStatus) {
+        switch status {
+        case .authorized:
+            self = .authorized
+        case .denied:
+            self = .denied
+        case .restricted:
+            self = .restricted
+        case .notDetermined:
+            self = .notDetermined
+        @unknown default:
+            self = .unavailable
+        }
+    }
+}
+#endif
 
 public protocol NetworkClient {
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
@@ -180,6 +215,7 @@ public actor GMSingularClient {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private var cachedAppUser: AppUserResponse?
+    private var pendingSingularConfig: SingularConfig?
 
     public init(
         baseURL: URL = URL(string: "https://events.goingmerry.xyz")!,
@@ -272,19 +308,21 @@ public actor GMSingularClient {
         singularApiKey: String,
         singularSecret: String,
         userActivity: NSUserActivity?,
-        customerUserId: String?
+        customerUserId: String?,
+        enableLogging: Bool = true
     ) -> Bool {
         guard let config = makeSingularConfig(
             singularApiKey: singularApiKey,
             singularSecret: singularSecret,
             userActivity: userActivity,
-            customerUserId: customerUserId
+            customerUserId: customerUserId,
+            enableLogging: enableLogging
         ) else {
+            pendingSingularConfig = nil
             return false
         }
 
-        Singular.start(config)
-        Singular.event("app_open")
+        pendingSingularConfig = config
         return true
     }
 
@@ -292,7 +330,8 @@ public actor GMSingularClient {
         singularApiKey: String,
         singularSecret: String,
         userActivity: NSUserActivity?,
-        customerUserId: String?
+        customerUserId: String?,
+        enableLogging: Bool = true
     ) -> SingularConfig? {
         let trimmedKey = singularApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSecret = singularSecret.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -317,6 +356,29 @@ public actor GMSingularClient {
         }
 
         return config
+    }
+
+    @discardableResult
+    public func requestTrackingAuthorizationAndStartSingularSession(
+        using config: SingularConfig? = nil
+    ) async throws -> TrackingAuthorizationStatus {
+        let configToStart = try resolvedSingularConfig(using: config)
+
+        #if canImport(AppTrackingTransparency)
+        if #available(iOS 14, *) {
+            let status = await withCheckedContinuation { continuation in
+                ATTrackingManager.requestTrackingAuthorization { status in
+                    continuation.resume(returning: TrackingAuthorizationStatus(from: status))
+                }
+            }
+
+            startSingular(with: configToStart)
+            return status
+        }
+        #endif
+
+        startSingular(with: configToStart)
+        return .unavailable
     }
 
     private func createAppUser(applicationId: String, request: CreateAppUserRequest) async throws -> AppUserResponse {
@@ -415,5 +477,24 @@ public actor GMSingularClient {
     private static func currentOSVersion() -> String {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+    }
+
+    private func resolvedSingularConfig(using config: SingularConfig?) throws -> SingularConfig {
+        if let config {
+            pendingSingularConfig = config
+            return config
+        }
+
+        if let pendingSingularConfig {
+            return pendingSingularConfig
+        }
+
+        throw GMSingularError.missingSingularConfiguration
+    }
+
+    private func startSingular(with config: SingularConfig) {
+        Singular.start(config)
+        Singular.event("app_open")
+        pendingSingularConfig = nil
     }
 }
