@@ -381,12 +381,28 @@ public actor GMSingularClient {
             }
 
             startSingular(with: configToStart)
+            await waitForSingularID()
             return status
         }
         #endif
 
         startSingular(with: configToStart)
+        await waitForSingularID()
         return .unavailable
+    }
+    
+    @discardableResult
+    func waitForSingularID(timeout: TimeInterval = 3.0) async -> String? {
+        let start = Date()
+        while Date().timeIntervalSince(start) < timeout {
+            if let id = Singular.singularID(), !id.isEmpty {
+                return id
+            }
+
+            try? await Task.sleep(nanoseconds: 200_000_000) // 200ms
+        }
+
+        return nil
     }
 
     private func createAppUser(applicationId: String, request: CreateAppUserRequest) async throws -> AppUserResponse {
