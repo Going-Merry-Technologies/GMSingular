@@ -310,7 +310,10 @@ public actor GMSingularClient {
         userActivity: NSUserActivity?,
         customerUserId: String?,
         enableLogging: Bool = true,
-        clipboardAttribution: Bool = true
+        clipboardAttribution: Bool = true,
+        brandedDomains: [String]? = nil,
+        singularLinksHandler: ((SingularLinkParams?) -> Void)? = nil,
+        deviceAttributionCallback: (([AnyHashable: Any]?) -> Void)? = nil
     ) -> Bool {
         guard let config = makeSingularConfig(
             singularApiKey: singularApiKey,
@@ -318,7 +321,10 @@ public actor GMSingularClient {
             userActivity: userActivity,
             customerUserId: customerUserId,
             enableLogging: enableLogging,
-            clipboardAttribution: clipboardAttribution
+            clipboardAttribution: clipboardAttribution,
+            brandedDomains: brandedDomains,
+            singularLinksHandler: singularLinksHandler,
+            deviceAttributionCallback: deviceAttributionCallback
         ) else {
             pendingSingularConfig = nil
             return false
@@ -334,7 +340,10 @@ public actor GMSingularClient {
         userActivity: NSUserActivity?,
         customerUserId: String?,
         enableLogging: Bool = true,
-        clipboardAttribution: Bool = true
+        clipboardAttribution: Bool = true,
+        brandedDomains: [String]? = nil,
+        singularLinksHandler: ((SingularLinkParams?) -> Void)? = nil,
+        deviceAttributionCallback: (([AnyHashable: Any]?) -> Void)? = nil
     ) -> SingularConfig? {
         let trimmedKey = singularApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSecret = singularSecret.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -352,6 +361,26 @@ public actor GMSingularClient {
         // Enable ODM (Organic Data Management) / ICM (Install Claiming Module)
         // This enables clipboard attribution for Google Ads campaigns
         config.clipboardAttribution = clipboardAttribution
+
+        // Branded link domains (e.g. "<brand>.sng.link") so Singular can resolve
+        // universal links opened on already-installed devices.
+        if let brandedDomains, !brandedDomains.isEmpty {
+            config.brandedDomains = brandedDomains
+        }
+
+        // Deep link / deferred deep link callback. Fires on Singular.start with the
+        // resolved link params (passthrough, deep link, url params), including the
+        // deferred deep link for fresh installs. Callers use this to receive web-to-app
+        // attribution payloads (e.g. a FunnelFox ffkey delivered via _p).
+        if let singularLinksHandler {
+            config.singularLinksHandler = singularLinksHandler
+        }
+
+        // Device attribution callback — delivers the attribution payload so callers can
+        // forward it to other systems (e.g. Adapty.updateAttribution).
+        if let deviceAttributionCallback {
+            config.deviceAttributionCallback = deviceAttributionCallback
+        }
 
         config.conversionValuesUpdatedCallback = { conversionValue, coarse, locked in
             #if DEBUG
