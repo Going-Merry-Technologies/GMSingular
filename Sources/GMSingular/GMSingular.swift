@@ -1,4 +1,5 @@
 import Foundation
+import GMPrivacy
 import SimpleKeychain
 import Singular
 
@@ -13,6 +14,7 @@ import Singular
 enum Singular {
     static func singularID() -> String? { nil }
     static func setCustomUserId(_ id: String) {}
+    static func limitDataSharing(_ shouldLimit: Bool) {}
 }
 #endif
 
@@ -193,6 +195,9 @@ struct SimpleKeychainStore: KeychainStoring {
 
 public protocol SingularUserSetting {
     func setCustomUserId(_ id: String)
+
+    /// Singular's CCPA opt-out. When `true`, the user's data is not shared with partners.
+    func limitDataSharing(_ shouldLimit: Bool)
 }
 
 public struct LiveSingularUserSetter: SingularUserSetting {
@@ -200,6 +205,10 @@ public struct LiveSingularUserSetter: SingularUserSetting {
 
     public func setCustomUserId(_ id: String) {
         Singular.setCustomUserId(id)
+    }
+
+    public func limitDataSharing(_ shouldLimit: Bool) {
+        Singular.limitDataSharing(shouldLimit)
     }
 }
 
@@ -211,11 +220,13 @@ public actor GMSingularClient {
     private let keychainKey = "gm.singular.app_user"
     private let store: KeychainStoring
     private let network: NetworkClient
-    private let singularUserSetter: SingularUserSetting
+    let singularUserSetter: SingularUserSetting
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private var cachedAppUser: AppUserResponse?
     private var pendingSingularConfig: SingularConfig?
+    var privacyObservation: GMPrivacy.Observation?
+    var trackingObservation: GMPrivacy.Observation?
 
     public init(
         baseURL: URL = URL(string: "https://events.goingmerry.xyz")!,
@@ -234,6 +245,12 @@ public actor GMSingularClient {
         self.decoder = JSONDecoder()
     }
 
+    /// Registers or fetches the app user from the Going Merry backend.
+    /// - Parameters:
+    ///   - customUserId: your app's user identifier, the same value passed to Singular and
+    ///     to Adapty as `customerUserId`.
+    ///   - adaptyId: the Adapty **profile ID** (`AdaptyProfile.profileId`), not the customer
+    ///     user ID. The backend matches it against `profile_id` in Adapty's webhooks.
     @discardableResult
     public func initialize(
         applicationId: String,
@@ -384,7 +401,7 @@ public actor GMSingularClient {
 
         config.conversionValuesUpdatedCallback = { conversionValue, coarse, locked in
             #if DEBUG
-            print("[Singular] Conversion value updated:", conversionValue, coarse ?? "nil", locked)
+            print("[Singular] Conversion value updated:", conversionValue?.stringValue ?? "nil", coarse ?? "nil", locked)
             #endif
         }
 
@@ -405,16 +422,22 @@ public actor GMSingularClient {
         if #available(iOS 14, *) {
             let status = await withCheckedContinuation { continuation in
                 ATTrackingManager.requestTrackingAuthorization { status in
+                    GMPrivacy.reportATTStatus(status)
                     continuation.resume(returning: TrackingAuthorizationStatus(from: status))
                 }
             }
 
+            // Must precede `Singular.start` so the install event already carries the decision.
+            applyDataSharing(trackingStatus: status)
+            observePrivacyChangesIfNeeded()
             startSingular(with: configToStart)
             await waitForSingularID()
             return status
         }
         #endif
 
+        applyDataSharing(trackingStatus: .unavailable)
+        observePrivacyChangesIfNeeded()
         startSingular(with: configToStart)
         await waitForSingularID()
         return .unavailable
@@ -452,7 +475,7 @@ public actor GMSingularClient {
         let (data, response) = try await network.data(for: urlRequest)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
 
-        print("[createAppUser] Data: ", String(data: data, encoding: .utf8))
+        print("[createAppUser] Data: ", String(data: data, encoding: .utf8) ?? "")
 
         guard (200..<300).contains(statusCode) else {
             throw GMSingularError.invalidStatusCode(statusCode)
