@@ -30,6 +30,11 @@ let package = Package(
             name: "GMPrivacyFirebase",
             targets: ["GMPrivacyFirebase"]
         ),
+        // The Botsi AI pricing calls. Separate so only apps with Botsi include it.
+        .library(
+            name: "GMBotsi",
+            targets: ["GMBotsi"]
+        ),
     ],
     dependencies: [
         .package(
@@ -54,6 +59,9 @@ let package = Package(
     targets: [
         .target(
             name: "GMPrivacy"
+        ),
+        .target(
+            name: "GMBotsi"
         ),
         .target(
             name: "GMPrivacyMeta",
@@ -107,6 +115,10 @@ let package = Package(
         .testTarget(
             name: "GMSingularTests",
             dependencies: ["GMSingular", "GMPrivacy"]
+        ),
+        .testTarget(
+            name: "GMBotsiTests",
+            dependencies: ["GMBotsi"]
         ),
     ],
     swiftLanguageModes: [.v5]

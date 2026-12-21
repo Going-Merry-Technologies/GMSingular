@@ -169,6 +169,33 @@ changes, on the main thread.
   `xcrun simctl spawn booted log stream --predicate 'subsystem == "gm.privacy"'`.
   `GMPrivacy.log("AdMob", "gad_rdp = true")` adds your own lines.
 
+## Botsi (AI pricing)
+
+`GMBotsi` asks Botsi which offer to show each user. It is a separate product and does not
+know Adapty: the app writes the offer to the Adapty profile and loads the paywall.
+
+```swift
+import GMBotsi
+
+let botsi = GMBotsiClient(publicKey: "<botsi-public-key>", placementId: "<botsi-placement-id>")
+
+// Every launch. Only the first one calls Botsi.
+try await botsi.createProfile(BotsiProfile(appUserId: userId, country: "US"))
+
+// Onboarding answers and attribution, as they arrive.
+try await botsi.setAttributes(["car_brand": "Toyota"])
+
+// Before the paywall: write externalId to the Adapty attribute, then fetch the paywall.
+let offer = try await botsi.fetchOffer()
+
+// Once per paywall appearance.
+try await botsi.reportPaywallShown(offer)
+```
+
+- Use the **public key** only. The secret key must never ship in an app.
+- If `fetchOffer()` fails, show the current paywall.
+- Purchases reach Botsi through the Adapty webhook, not through this module.
+
 ## Installation
 
 Add the package to Xcode or SwiftPM:
